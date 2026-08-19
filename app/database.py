@@ -7,7 +7,7 @@ DATABASE_URL = os.getenv(
     "postgresql+asyncpg://flashsale:flashsale@localhost:5432/flashsale",
 )
 
-engine = create_async_engine(DATABASE_URL, echo=False, pool_size=20, max_overflow=10)
+engine = engine = create_async_engine( DATABASE_URL, echo=False, pool_size=20, max_overflow=10, pool_pre_ping=True, pool_recycle=300,)
 AsyncSessionLocal = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
 
 Base = declarative_base()
