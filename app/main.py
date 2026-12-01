@@ -1,6 +1,8 @@
 import uuid
+from pathlib import Path
 
 from fastapi import FastAPI, Depends, HTTPException
+from fastapi.responses import HTMLResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db, engine, Base
@@ -16,6 +18,13 @@ pooled_strategy = PooledInventoryStrategy()
 async def on_startup():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+
+
+@app.get("/tester", response_class=HTMLResponse, include_in_schema=False)
+async def tester_page():
+    """Browser-based concurrency test. Served from the same origin as the API,
+    so it needs no CORS setup and no terminal."""
+    return (Path(__file__).parent / "static" / "tester.html").read_text(encoding="utf-8")
 
 
 @app.post("/events", response_model=EventOut)
