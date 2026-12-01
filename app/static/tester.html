@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flash Sale Tester</title>
+<style>
+  /* Layout: one centered column. Controls on top, two result cards side by side, stacking on phones. */
+  :root {
+    --bg: #f5f6f8;
+    --surface: #ffffff;
+    --fg: #14181f;
+    --muted: #596270;
+    --line: #dde1e8;
+    --accent: #2a5bd7;
+    --accent-fg: #ffffff;
+    --good: #12713f;
+    --good-bg: #dff3e7;
+    --bad: #b0241a;
+    --bad-bg: #fce6e3;
+    --bar: #c3cfec;
+    --bar-over: #d9483b;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1218;
+      --surface: #171b23;
+      --fg: #e8ebf0;
+      --muted: #98a1b0;
+      --line: #2a303b;
+      --accent: #7a9cf0;
+      --accent-fg: #0f1218;
+      --good: #6fd29b;
+      --good-bg: #12301f;
+      --bad: #ff8d82;
+      --bad-bg: #3a1714;
+      --bar: #34415f;
+      --bar-over: #ef6a5e;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    padding-block: 32px 48px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  main { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 24px; }
+  h1 { margin: 0; font-size: 1.6rem; letter-spacing: -0.01em; text-wrap: balance; }
+  .lede { margin: 6px 0 0; color: var(--muted); max-width: 62ch; }
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px;
+  }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+  input[type=number] {
+    width: 130px; padding: 8px 10px; font: inherit; font-size: 1rem; color: var(--fg);
+    background: var(--bg); border: 1px solid var(--line); border-radius: 6px;
+    font-variant-numeric: tabular-nums;
+  }
+  button {
+    font: inherit; font-weight: 600; padding: 9px 18px; border-radius: 6px; border: 0; cursor: pointer;
+    background: var(--accent); color: var(--accent-fg);
+  }
+  button:disabled { opacity: 0.55; cursor: progress; }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #status { color: var(--muted); min-height: 1.5em; margin: 0; }
+  .results { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+  .card {
+    min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+    padding: 18px; display: flex; flex-direction: column; gap: 14px;
+  }
+  .card h2 { margin: 0; font-size: 1.05rem; }
+  .card .note { margin: 2px 0 0; color: var(--muted); font-size: 0.88rem; }
+  .pill { align-self: flex-start; padding: 3px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; background: var(--bg); color: var(--muted); }
+  .pill.good { background: var(--good-bg); color: var(--good); }
+  .pill.bad { background: var(--bad-bg); color: var(--bad); }
+  .big { font-size: 2.2rem; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .big small { font-size: 0.95rem; font-weight: 500; color: var(--muted); }
+  .bar { position: relative; height: 14px; border-radius: 7px; background: var(--bg); border: 1px solid var(--line); overflow: hidden; }
+  .bar .ok, .bar .over { position: absolute; top: 0; bottom: 0; }
+  .bar .ok { left: 0; background: var(--bar); }
+  .bar .over { background: var(--bar-over); }
+  .barlabels { display: flex; justify-content: space-between; font-size: 0.78rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+  dl { margin: 0; display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; font-size: 0.92rem; }
+  dt { color: var(--muted); }
+  dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+  .verdict { margin: 0; font-size: 0.92rem; }
+  .err { color: var(--bad); }
+  footer { color: var(--muted); font-size: 0.85rem; max-width: 70ch; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Flash Sale Tester</h1>
+    <p class="lede">Creates a fresh event for each endpoint, sends every buyer at the same moment, then reads the database to show how many tickets were really sold.</p>
+  </header>
+
+  <section class="controls" aria-label="Test settings">
+    <label for="tickets">Tickets available
+      <input id="tickets" type="number" min="1" max="1000" value="10">
+    </label>
+    <label for="buyers">Simultaneous buyers
+      <input id="buyers" type="number" min="1" max="500" value="50">
+    </label>
+    <button id="run" type="button">Run test on both endpoints</button>
+  </section>
+
+  <p id="status" role="status" aria-live="polite">Ready. The first run can take a few seconds.</p>
+
+  <section id="results" class="results" aria-label="Results"></section>
+
+  <footer>
+    Each run creates two test events in your database (one per endpoint). They are harmless and have their own ticket counts.
+    Buyers are sent from this browser, so very large numbers can be limited by your connection.
+  </footer>
+</main>
+
+<script>
+(function () {
+  var MODES = [
+    { path: 'purchase-naive', title: 'Naive purchase', note: 'Reads the ticket count, then writes it back. No protection.' },
+    { path: 'purchase-safe',  title: 'Safe purchase',  note: 'Version check on the event row, plus an idempotency key.' }
+  ];
+
+  var runBtn = document.getElementById('run');
+  var statusEl = document.getElementById('status');
+  var resultsEl = document.getElementById('results');
+
+  function uuid() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    return 'k-' + Date.now() + '-' + Math.random().toString(16).slice(2);
+  }
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+
+  function makeCard(mode) {
+    var card = el('article', 'card');
+    var head = el('div');
+    head.appendChild(el('h2', null, mode.title));
+    head.appendChild(el('p', 'note', mode.note));
+    card.appendChild(head);
+    var body = el('div');
+    body.style.display = 'flex';
+    body.style.flexDirection = 'column';
+    body.style.gap = '14px';
+    body.appendChild(el('span', 'pill', 'Waiting'));
+    card.appendChild(body);
+    resultsEl.appendChild(card);
+    return body;
+  }
+
+  function setBody(body, nodes) {
+    while (body.firstChild) body.removeChild(body.firstChild);
+    nodes.forEach(function (n) { body.appendChild(n); });
+  }
+
+  async function fire(eventId, path, i) {
+    try {
+      var res = await fetch('/events/' + eventId + '/' + path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ buyer_id: 'tester-' + i, quantity: 1, idempotency_key: uuid() })
+      });
+      if (res.status === 200) return 'ok';
+      if (res.status === 409) {
+        var detail = '';
+        try { detail = (await res.json()).detail || ''; } catch (e) {}
+        return /contention/i.test(detail) ? 'contention' : 'soldout';
+      }
+      return 'error';
+    } catch (e) {
+      return 'error';
+    }
+  }
+
+  async function runMode(mode, tickets, buyers, body) {
+    setBody(body, [el('span', 'pill', 'Running')]);
+
+    var created = await fetch('/events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Tester ' + mode.path + ' ' + new Date().toISOString(), total_tickets: tickets })
+    });
+    if (!created.ok) throw new Error('Could not create the test event (HTTP ' + created.status + ').');
+    var ev = await created.json();
+
+    var t0 = performance.now();
+    var outcomes = await Promise.all(Array.from({ length: buyers }, function (_, i) { return fire(ev.id, mode.path, i); }));
+    var ms = Math.round(performance.now() - t0);
+
+    var after = await (await fetch('/events/' + ev.id)).json();
+
+    var count = { ok: 0, soldout: 0, contention: 0, error: 0 };
+    outcomes.forEach(function (o) { count[o]++; });
+
+    var sold = count.ok;
+    var oversold = sold > tickets || after.available_tickets < 0;
+
+    var pill = el('span', 'pill ' + (oversold ? 'bad' : 'good'), oversold ? 'Oversold' : 'No overselling');
+
+    var big = el('div', 'big', String(sold));
+    var small = el('small', null, ' sold, ' + tickets + ' existed');
+    big.appendChild(small);
+
+    var scale = Math.max(sold, tickets, 1);
+    var bar = el('div', 'bar');
+    var okFill = el('div', 'ok');
+    okFill.style.width = (Math.min(sold, tickets) / scale * 100) + '%';
+    bar.appendChild(okFill);
+    if (sold > tickets) {
+      var over = el('div', 'over');
+      over.style.left = (tickets / scale * 100) + '%';
+      over.style.width = ((sold - tickets) / scale * 100) + '%';
+      bar.appendChild(over);
+    }
+    var labels = el('div', 'barlabels');
+    labels.appendChild(el('span', null, '0'));
+    labels.appendChild(el('span', null, sold > tickets ? tickets + ' tickets (limit), ' + sold + ' sold' : tickets + ' tickets'));
+
+    var dl = el('dl');
+    [
+      ['Purchases accepted', count.ok],
+      ['Turned away: sold out', count.soldout],
+      ['Turned away: too much contention', count.contention],
+      ['Errors', count.error],
+      ['Tickets left in database', after.available_tickets],
+      ['Time for all buyers', ms + ' ms']
+    ].forEach(function (row) {
+      dl.appendChild(el('dt', null, row[0]));
+      dl.appendChild(el('dd', null, String(row[1])));
+    });
+
+    var verdictText;
+    if (oversold) {
+      verdictText = 'Sold ' + (sold - tickets) + ' more ticket' + (sold - tickets === 1 ? '' : 's') + ' than existed. Two buyers read the same count and both took a ticket.';
+    } else if (sold < tickets && count.contention > 0) {
+      verdictText = 'Never sold more than existed. Some buyers hit the retry limit, so not every ticket sold in this burst.';
+    } else if (sold < tickets) {
+      verdictText = 'Never sold more than existed. Fewer buyers than tickets, so some tickets are left.';
+    } else {
+      verdictText = 'Sold exactly the tickets that existed, no more.';
+    }
+
+    setBody(body, [pill, big, bar, labels, dl, el('p', 'verdict', verdictText)]);
+  }
+
+  runBtn.addEventListener('click', async function () {
+    var tickets = Math.max(1, parseInt(document.getElementById('tickets').value, 10) || 10);
+    var buyers = Math.max(1, parseInt(document.getElementById('buyers').value, 10) || 50);
+
+    runBtn.disabled = true;
+    while (resultsEl.firstChild) resultsEl.removeChild(resultsEl.firstChild);
+    var bodies = MODES.map(makeCard);
+
+    try {
+      for (var i = 0; i < MODES.length; i++) {
+        statusEl.textContent = 'Sending ' + buyers + ' buyers to ' + MODES[i].path + '...';
+        try {
+          await runMode(MODES[i], tickets, buyers, bodies[i]);
+        } catch (e) {
+          var msg = el('p', 'verdict err', e.message || 'Something went wrong.');
+          setBody(bodies[i], [el('span', 'pill bad', 'Failed'), msg]);
+        }
+      }
+      statusEl.textContent = 'Done. Run it again to see how the numbers change.';
+    } finally {
+      runBtn.disabled = false;
+    }
+  });
+})();
+</script>
+</body>
+</html>
