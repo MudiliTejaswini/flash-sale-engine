@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Flash Sale Tester</title>
 <style>
-  /* Layout: one centered column. Controls on top, two result cards side by side, stacking on phones. */
+  /* Layout: one centered column. Controls on top, result cards in a wrapping grid, stacking on phones. */
   :root {
     --bg: #f5f6f8;
     --surface: #ffffff;
@@ -50,9 +50,9 @@
     padding-left: max(16px, env(safe-area-inset-left, 0px));
     padding-right: max(16px, env(safe-area-inset-right, 0px));
   }
-  main { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 24px; }
+  main { max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; gap: 24px; }
   h1 { margin: 0; font-size: 1.6rem; letter-spacing: -0.01em; text-wrap: balance; }
-  .lede { margin: 6px 0 0; color: var(--muted); max-width: 62ch; }
+  .lede { margin: 6px 0 0; color: var(--muted); max-width: 66ch; }
   .controls {
     display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end;
     background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px;
@@ -86,7 +86,13 @@
   .bar .ok, .bar .over { position: absolute; top: 0; bottom: 0; }
   .bar .ok { left: 0; background: var(--bar); }
   .bar .over { background: var(--bar-over); }
-  .barlabels { display: flex; justify-content: space-between; font-size: 0.78rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .barlabels { display: flex; justify-content: space-between; gap: 12px; font-size: 0.78rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .seats { display: flex; flex-wrap: wrap; gap: 6px; }
+  .seat {
+    min-width: 36px; padding: 4px 6px; border-radius: 4px; text-align: center;
+    border: 1px solid var(--line); font-size: 0.75rem; color: var(--muted); font-variant-numeric: tabular-nums;
+  }
+  .seat.booked { background: var(--bar); border-color: var(--bar); color: var(--fg); font-weight: 700; }
   dl { margin: 0; display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; font-size: 0.92rem; }
   dt { color: var(--muted); }
   dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
@@ -99,17 +105,17 @@
 <main>
   <header>
     <h1>Flash Sale Tester</h1>
-    <p class="lede">Creates a fresh event for each endpoint, sends every buyer at the same moment, then reads the database to show how many tickets were really sold.</p>
+    <p class="lede">Creates a fresh event for each test, sends every buyer at the same moment, then reads the database to show what was really sold.</p>
   </header>
 
   <section class="controls" aria-label="Test settings">
-    <label for="tickets">Tickets available
+    <label for="tickets">Tickets or seats
       <input id="tickets" type="number" min="1" max="1000" value="10">
     </label>
     <label for="buyers">Simultaneous buyers
       <input id="buyers" type="number" min="1" max="500" value="50">
     </label>
-    <button id="run" type="button">Run test on both endpoints</button>
+    <button id="run" type="button">Run all three tests</button>
   </section>
 
   <p id="status" role="status" aria-live="polite">Ready. The first run can take a few seconds.</p>
@@ -117,7 +123,7 @@
   <section id="results" class="results" aria-label="Results"></section>
 
   <footer>
-    Each run creates two test events in your database (one per endpoint). They are harmless and have their own ticket counts.
+    Each run creates three test events in your database, one per test. They are harmless and have their own counts.
     Buyers are sent from this browser, so very large numbers can be limited by your connection.
   </footer>
 </main>
@@ -125,9 +131,11 @@
 <script>
 (function () {
   var MODES = [
-    { path: 'purchase-naive', title: 'Naive purchase', note: 'Reads the ticket count, then writes it back. No protection.' },
-    { path: 'purchase-safe',  title: 'Safe purchase',  note: 'Version check on the event row, plus an idempotency key.' }
+    { kind: 'pooled', path: 'purchase-naive', title: 'Naive purchase', note: 'Reads the ticket count, then writes it back. No protection.' },
+    { kind: 'pooled', path: 'purchase-safe',  title: 'Safe purchase',  note: 'Version check on the event row, plus an idempotency key.' },
+    { kind: 'seated', path: 'purchase',       title: 'Seat booking',   note: 'Every buyer tries to book the same seat, S1. Only one can win.' }
   ];
+  var SEAT = 'S1';
 
   var runBtn = document.getElementById('run');
   var statusEl = document.getElementById('status');
@@ -166,18 +174,41 @@
     nodes.forEach(function (n) { body.appendChild(n); });
   }
 
-  async function fire(eventId, path, i) {
+  function statRows(rows) {
+    var dl = el('dl');
+    rows.forEach(function (row) {
+      dl.appendChild(el('dt', null, row[0]));
+      dl.appendChild(el('dd', null, String(row[1])));
+    });
+    return dl;
+  }
+
+  async function createEvent(mode, tickets) {
+    var payload = { name: 'Tester ' + mode.path + ' ' + new Date().toISOString(), total_tickets: tickets };
+    if (mode.kind === 'seated') payload.inventory_mode = 'seated';
+    var created = await fetch('/events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!created.ok) throw new Error('Could not create the test event (HTTP ' + created.status + ').');
+    return created.json();
+  }
+
+  async function fire(eventId, mode, i) {
     try {
-      var res = await fetch('/events/' + eventId + '/' + path, {
+      var payload = { buyer_id: 'tester-' + i, quantity: 1, idempotency_key: uuid() };
+      if (mode.kind === 'seated') payload.seat_labels = [SEAT];
+      var res = await fetch('/events/' + eventId + '/' + mode.path, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ buyer_id: 'tester-' + i, quantity: 1, idempotency_key: uuid() })
+        body: JSON.stringify(payload)
       });
       if (res.status === 200) return 'ok';
       if (res.status === 409) {
         var detail = '';
         try { detail = (await res.json()).detail || ''; } catch (e) {}
-        return /contention/i.test(detail) ? 'contention' : 'soldout';
+        return /contention|retry/i.test(detail) ? 'contention' : 'soldout';
       }
       return 'error';
     } catch (e) {
@@ -185,34 +216,30 @@
     }
   }
 
-  async function runMode(mode, tickets, buyers, body) {
-    setBody(body, [el('span', 'pill', 'Running')]);
-
-    var created = await fetch('/events', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: 'Tester ' + mode.path + ' ' + new Date().toISOString(), total_tickets: tickets })
-    });
-    if (!created.ok) throw new Error('Could not create the test event (HTTP ' + created.status + ').');
-    var ev = await created.json();
-
+  async function blast(eventId, mode, buyers) {
     var t0 = performance.now();
-    var outcomes = await Promise.all(Array.from({ length: buyers }, function (_, i) { return fire(ev.id, mode.path, i); }));
+    var outcomes = await Promise.all(Array.from({ length: buyers }, function (_, i) { return fire(eventId, mode, i); }));
     var ms = Math.round(performance.now() - t0);
-
-    var after = await (await fetch('/events/' + ev.id)).json();
-
     var count = { ok: 0, soldout: 0, contention: 0, error: 0 };
     outcomes.forEach(function (o) { count[o]++; });
+    return { count: count, ms: ms };
+  }
 
+  async function runPooled(mode, tickets, buyers, body) {
+    setBody(body, [el('span', 'pill', 'Running')]);
+
+    var ev = await createEvent(mode, tickets);
+    var run = await blast(ev.id, mode, buyers);
+    var after = await (await fetch('/events/' + ev.id)).json();
+
+    var count = run.count;
     var sold = count.ok;
     var oversold = sold > tickets || after.available_tickets < 0;
 
     var pill = el('span', 'pill ' + (oversold ? 'bad' : 'good'), oversold ? 'Oversold' : 'No overselling');
 
     var big = el('div', 'big', String(sold));
-    var small = el('small', null, ' sold, ' + tickets + ' existed');
-    big.appendChild(small);
+    big.appendChild(el('small', null, ' sold, ' + tickets + ' existed'));
 
     var scale = Math.max(sold, tickets, 1);
     var bar = el('div', 'bar');
@@ -229,18 +256,14 @@
     labels.appendChild(el('span', null, '0'));
     labels.appendChild(el('span', null, sold > tickets ? tickets + ' tickets (limit), ' + sold + ' sold' : tickets + ' tickets'));
 
-    var dl = el('dl');
-    [
+    var dl = statRows([
       ['Purchases accepted', count.ok],
       ['Turned away: sold out', count.soldout],
       ['Turned away: too much contention', count.contention],
       ['Errors', count.error],
       ['Tickets left in database', after.available_tickets],
-      ['Time for all buyers', ms + ' ms']
-    ].forEach(function (row) {
-      dl.appendChild(el('dt', null, row[0]));
-      dl.appendChild(el('dd', null, String(row[1])));
-    });
+      ['Time for all buyers', run.ms + ' ms']
+    ]);
 
     var verdictText;
     if (oversold) {
@@ -256,6 +279,54 @@
     setBody(body, [pill, big, bar, labels, dl, el('p', 'verdict', verdictText)]);
   }
 
+  async function runSeated(mode, tickets, buyers, body) {
+    setBody(body, [el('span', 'pill', 'Running')]);
+
+    var ev = await createEvent(mode, tickets);
+    var run = await blast(ev.id, mode, buyers);
+    var after = await (await fetch('/events/' + ev.id)).json();
+    var seats = await (await fetch('/events/' + ev.id + '/seats')).json();
+
+    var count = run.count;
+    var accepted = count.ok;
+    var booked = seats.filter(function (s) { return s.status === 'booked'; }).length;
+    var clean = accepted === 1 && booked === 1;
+
+    var pill = el('span', 'pill ' + (clean ? 'good' : 'bad'), clean ? 'No double booking' : 'Check result');
+
+    var big = el('div', 'big', String(accepted));
+    big.appendChild(el('small', null, ' buyer' + (accepted === 1 ? '' : 's') + ' got seat ' + SEAT + ', ' + buyers + ' tried'));
+
+    var grid = el('div', 'seats');
+    grid.setAttribute('aria-label', 'Seat map');
+    seats.slice(0, 120).forEach(function (s) {
+      grid.appendChild(el('span', 'seat' + (s.status === 'booked' ? ' booked' : ''), s.label));
+    });
+
+    var dl = statRows([
+      ['Purchases accepted', count.ok],
+      ['Turned away: seat taken', count.soldout],
+      ['Turned away: too much contention', count.contention],
+      ['Errors', count.error],
+      ['Seats booked in database', booked],
+      ['Seats left', after.available_tickets],
+      ['Time for all buyers', run.ms + ' ms']
+    ]);
+
+    var verdictText;
+    if (clean) {
+      verdictText = 'All ' + buyers + ' buyers wanted seat ' + SEAT + '. Exactly one got it, and the database shows one seat booked.';
+    } else if (accepted > 1) {
+      verdictText = 'Seat ' + SEAT + ' was sold to ' + accepted + ' buyers. That is a double booking.';
+    } else if (accepted === 0) {
+      verdictText = 'No buyer got the seat. Check the errors count above.';
+    } else {
+      verdictText = 'Accepted purchases (' + accepted + ') and booked seats (' + booked + ') do not match.';
+    }
+
+    setBody(body, [pill, big, grid, dl, el('p', 'verdict', verdictText)]);
+  }
+
   runBtn.addEventListener('click', async function () {
     var tickets = Math.max(1, parseInt(document.getElementById('tickets').value, 10) || 10);
     var buyers = Math.max(1, parseInt(document.getElementById('buyers').value, 10) || 50);
@@ -266,9 +337,10 @@
 
     try {
       for (var i = 0; i < MODES.length; i++) {
-        statusEl.textContent = 'Sending ' + buyers + ' buyers to ' + MODES[i].path + '...';
+        statusEl.textContent = 'Test ' + (i + 1) + ' of ' + MODES.length + ': sending ' + buyers + ' buyers to ' + MODES[i].path + '...';
         try {
-          await runMode(MODES[i], tickets, buyers, bodies[i]);
+          if (MODES[i].kind === 'seated') await runSeated(MODES[i], tickets, buyers, bodies[i]);
+          else await runPooled(MODES[i], tickets, buyers, bodies[i]);
         } catch (e) {
           var msg = el('p', 'verdict err', e.message || 'Something went wrong.');
           setBody(bodies[i], [el('span', 'pill bad', 'Failed'), msg]);
