@@ -7,11 +7,13 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db, engine, Base
+from app.holds import router as holds_router
 from app.models import Event, Order, Seat
 from app.schemas import EventCreate, EventOut, PurchaseRequest, PurchaseResponse
 from app.strategies.registry import get_strategy
 
 app = FastAPI(title="Flash Sale Ticketing Engine")
+app.include_router(holds_router)
 
 MAX_SEATS_PER_EVENT = 2000
 
