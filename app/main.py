@@ -2,7 +2,7 @@ import uuid
 from pathlib import Path
 
 from fastapi import FastAPI, Depends, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -29,7 +29,9 @@ async def on_startup():
             )
         )
 
-
+@app.get("/", include_in_schema=False)
+async def home():
+    return RedirectResponse("/tester")
 @app.get("/tester", response_class=HTMLResponse, include_in_schema=False)
 async def tester_page():
     """Browser-based concurrency test. Served from the same origin as the API,
